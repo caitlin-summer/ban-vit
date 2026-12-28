@@ -222,7 +222,7 @@ button:focus-visible,input:focus-visible{outline:4px solid #7a4fd0;outline-offse
         <div class="stat"><b id="goLegs">0</b>đùi vịt</div>
         <div class="stat"><b id="goCombo">0</b>combo cao nhất</div>
       </div>
-      <p id="goRank"></p>
+      <div id="goStars"></div><p id="goRank"></p>
       <div id="goForm">
         <input class="name" id="nameIn" maxlength="12" placeholder="Tên của bạn" autocomplete="off">
         <div class="row"><button class="btn main" id="btnSave" data-act="save">Lưu điểm</button></div>
@@ -236,6 +236,96 @@ button:focus-visible,input:focus-visible{outline:4px solid #7a4fd0;outline-offse
   </section>
 </div>
 
+<script>
+/* Bộ dùng chung: 3 mức độ, nhạc nền tổng hợp, chấm sao */
+window.KIT = (() => {
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const NAMES = { easy: 'Dễ', mid: 'Trung bình', hard: 'Khó' };
+  const css = document.createElement('style');
+  css.textContent = `.kit-row{display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;flex:none}
+  .kit-row button{width:auto;margin:0;font:800 14px/1.2 system-ui,sans-serif;padding:7px 12px;min-height:34px;border-radius:999px;border:2px solid #4b3a78;background:#fff;color:#4b3a78;cursor:pointer;box-shadow:0 3px 0 rgba(75,58,120,.35);text-shadow:none}
+  .kit-row button[aria-pressed="true"]{background:#ffd666}
+  .kit-stars{display:flex;justify-content:center;align-items:flex-end;gap:6px;flex:none}
+  .kit-stars svg{width:38px;height:38px}.kit-stars svg:nth-child(2){width:50px;height:50px}
+  .kit-note{text-align:center;font:700 13px system-ui,sans-serif;margin:2px 0 0;opacity:.85}`;
+  document.head.appendChild(css);
+
+  function create(prefix, opts = {}) {
+    let level = NAMES[get(prefix + '_level')] ? get(prefix + '_level') : 'easy';
+    let music = get(prefix + '_bgm') !== '0';
+    const rows = [];
+    const paint = () => rows.forEach(r => r.querySelectorAll('button').forEach(b => {
+      if (b.dataset.lv) b.setAttribute('aria-pressed', b.dataset.lv === level);
+      else { b.textContent = music ? '🎵 Nhạc: bật' : '🎵 Nhạc: tắt'; b.setAttribute('aria-pressed', 'false'); }
+    }));
+    function mount(host, before, what = 'all') {
+      const row = document.createElement('div');
+      row.className = 'kit-row';
+      if (what !== 'music') Object.keys(NAMES).forEach(k => row.insertAdjacentHTML('beforeend', `<button type="button" data-lv="${k}">${NAMES[k]}</button>`));
+      if (what !== 'level' && opts.bgm !== false) row.insertAdjacentHTML('beforeend', '<button type="button" data-bgm="1"></button>');
+      row.addEventListener('click', e => {
+        e.stopPropagation();
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.lv) { level = b.dataset.lv; set(prefix + '_level', level); paint(); opts.onLevel && opts.onLevel(level); }
+        else toggle();
+        b.blur();
+      });
+      host.insertBefore(row, before || null);
+      rows.push(row); paint();
+      return row;
+    }
+    function toggle() { music = !music; set(prefix + '_bgm', music ? '1' : '0'); paint(); }
+
+    /* nhạc nền: C - Am - F - G, lên lịch trước 0,3 giây */
+    if (opts.bgm !== false) {
+      let ac = null, out = null, next = 0, step = 0;
+      const BASS = [130.8, 110, 87.3, 98];
+      const MEL = [523, 0, 659, 784, 0, 659, 587, 0, 440, 0, 523, 659, 0, 523, 494, 0, 349, 0, 440, 523, 0, 587, 523, 0, 392, 0, 494, 587, 0, 659, 587, 494];
+      const note = (f, t, d, type, v) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = type; o.frequency.value = f;
+        g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
+        o.connect(g).connect(out); o.start(t); o.stop(t + d + .02);
+      };
+      const wake = () => {
+        try {
+          if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = .7; out.connect(ac.destination); }
+          if (ac.state === 'suspended' && !document.hidden) ac.resume();
+        } catch (e) {}
+      };
+      ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, wake, true));
+      setInterval(() => {
+        if (!ac || ac.state !== 'running' || !music || document.hidden || (opts.playing && !opts.playing())) { next = 0; return; }
+        if (next < ac.currentTime) next = ac.currentTime + .05;
+        while (next < ac.currentTime + .3) {
+          const s = step % 32;
+          if (MEL[s]) note(MEL[s], next, .28, 'triangle', .06);
+          if (s % 4 === 0) note(BASS[Math.floor(s / 8)], next, .42, 'sine', .09);
+          next += .23; step++;
+        }
+      }, 100);
+      addEventListener('keydown', e => { if (e.code === 'KeyM' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) toggle(); });
+    }
+
+    return {
+      mount, toggle,
+      get level() { return level; },
+      name: k => NAMES[k || level],
+      /* Dễ giữ khoá cũ để không mất điểm đã lưu */
+      key: (mode, lv) => (lv || level) === 'easy' ? String(mode) : mode + '_' + (lv || level),
+      starsHTML(score, marks) {
+        const n = score >= marks[1] ? 3 : score >= marks[0] ? 2 : 1;
+        const star = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.300 6.800.9-5 4.700 1.300 6.800L12 17.400 5.900 20.700l1.300-6.800-5-4.700 6.800-.9z" fill="${on ? '#ffd23f' : '#d9d6e6'}" stroke="#4b3a78" stroke-width="1.600" stroke-linejoin="round"/></svg>`;
+        const praise = ['Cố lên nhé!', 'Khá lắm!', 'Xuất sắc!'][n - 1];
+        return `<div class="kit-stars" data-stars="${n}">${star(n >= 2)}${star(true)}${star(n >= 3)}</div><p class="kit-note">${praise}${n < 3 ? ` Cần thêm ${marks[n - 1] - score} điểm để được ${n + 1} sao.` : ''}</p>`;
+      }
+    };
+  }
+  return { create };
+})();
+</script>
 <script>
 (()=>{
 'use strict';
@@ -294,7 +384,7 @@ const sfx={
 const MEL=[523,659,784,659,880,784,659,587,523,659,784,1047,880,784,659,587,440,523,659,523,587,659,784,659,523,0,659,0,784,659,587,0];
 let mi=0;
 setInterval(()=>{
-  if(muted||state!=='playing')return;
+  if(!musicOn||state!=='playing')return;
   const n=MEL[mi%MEL.length];
   if(n)tone(n,.22,'triangle',.014);
   if(mi%4===0)tone(mi%16<8?131:175,.35,'sine',.025);
@@ -304,15 +394,21 @@ setInterval(()=>{
 /* ================= STORAGE ================= */
 const MODES={classic:{name:'Cổ điển'},t30:{name:'30 giây',time:30},t45:{name:'45 giây',time:45},t60:{name:'60 giây',time:60}};
 const LB_KEY='gcxl_lb_v1';
-let memLB={classic:[],t30:[],t45:[],t60:[]};
+/* Dễ = như cũ; mức cao hơn: trứng rơi dày và nhanh hơn, trúng trứng trừ nhiều điểm hơn */
+const LEVELS={easy:{rate:1,vy:1,loss:150},mid:{rate:.72,vy:1.18,loss:250},hard:{rate:.5,vy:1.36,loss:400}};
+const MARKS={t30:[3000,7000],t45:[5000,11000],t60:[7000,15000],classic:[8000,20000]};
+const kit=KIT.create('gcxl',{bgm:false,onLevel:()=>{refreshBest();if($('#sLB').classList.contains('show'))showLB(lbMode,lastSaved)}});
+let musicOn=(()=>{try{return localStorage.getItem('gcxl_bgm')!=='0'}catch(e){return true}})();
+let memLB={};for(const m of ['classic','t30','t45','t60'])for(const k of [m,m+'_mid',m+'_hard'])memLB[k]=[];
 function loadLB(){
-  try{const d=JSON.parse(localStorage.getItem(LB_KEY));if(d&&typeof d==='object'){for(const k in MODES)if(!Array.isArray(d[k]))d[k]=[];return d}}catch(e){}
+  try{const d=JSON.parse(localStorage.getItem(LB_KEY));if(d&&typeof d==='object'){for(const m in MODES)for(const k of [m,m+'_mid',m+'_hard'])if(!Array.isArray(d[k]))d[k]=[];return d}}catch(e){}
   return memLB;
 }
 function saveLB(d){memLB=d;try{localStorage.setItem(LB_KEY,JSON.stringify(d))}catch(e){}}
-function bestOf(m){const l=loadLB()[m];return l&&l[0]?l[0].score:0}
-function rankFor(m,score){return loadLB()[m].filter(x=>x.score>score).length+1}
-function addEntry(m,name,score,wave){
+function bestOf(m){const l=loadLB()[kit.key(m)];return l&&l[0]?l[0].score:0}
+function rankFor(m,score,lv){return loadLB()[kit.key(m,lv)].filter(x=>x.score>score).length+1}
+function addEntry(mode,name,score,wave,lv){
+  const m=kit.key(mode,lv);
   const d=loadLB(),id=Date.now()+'-'+Math.floor(Math.random()*1e4);
   d[m].push({id,name,score,wave,ts:Date.now()});
   d[m].sort((a,b)=>b.score-a.score||a.ts-b.ts);
@@ -502,7 +598,7 @@ function banner(t){bannerEl.textContent=t;restartAnim(bannerEl,'go')}
 
 function newGame(mode){
   const timed=!!MODES[mode].time;
-  G={mode,timed,timeLeft:MODES[mode].time||0,timeTotal:MODES[mode].time||0,t:0,gtime:0,score:0,wave:0,
+  G={mode,lv:kit.level,timed,timeLeft:MODES[mode].time||0,timeTotal:MODES[mode].time||0,t:0,gtime:0,score:0,wave:0,
     P:{x:W/2,y:H-(LAND?90:120),tx:W/2,ty:H-(LAND?90:120),r:12,lives:3,power:timed?2:1,inv:1.5,cd:0,bombs:timed?2:3,legs:0,shield:0},
     bullets:[],eggs:[],en:[],items:[],parts:[],texts:[],rings:[],
     kills:0,legsTotal:0,combo:0,comboT:0,maxCombo:0,shake:0,spawnWait:.2,ready:1.8,
@@ -586,7 +682,7 @@ function hitPlayer(){
   burst(p.x,p.y,8,{sp:200,colors:[CORAL,CREAM]});sfx.hit();g.shake=.35;
   p.power=Math.max(1,p.power-1);
   if(g.timed){
-    p.inv=1.8;g.combo=0;g.comboT=0;const loss=Math.min(150,g.score);g.score-=loss;if(loss)floatText(p.x,p.y-34,'-'+loss,CORAL);
+    p.inv=1.8;g.combo=0;g.comboT=0;const loss=Math.min(LEVELS[g.lv].loss,g.score);g.score-=loss;if(loss)floatText(p.x,p.y-34,'-'+loss,CORAL);
   }else{
     p.lives--;p.inv=2.6;g.combo=0;g.comboT=0;
     if(p.lives<=0){g.dead=true;burst(p.x,p.y,18,{sp:260,size:1.3,colors:[CORAL,CREAM,BUTTER]});endGame('dead')}
@@ -615,7 +711,7 @@ function update(dt){
   P.inv=Math.max(0,P.inv-dt);P.shield=Math.max(0,P.shield-dt);
   if(g.comboT>0){g.comboT-=dt;if(g.comboT<=0)g.combo=0}
   for(const b of g.bullets){b.x+=b.vx*dt;b.y+=b.vy*dt}
-  const eggBase=Math.max(4.5,11-g.wave*.3);
+  const L=LEVELS[g.lv],eggBase=Math.max(4.5,11-g.wave*.3)*L.rate;
   for(const e of g.en){
     if(e.dead)continue;
     e.age+=dt;e.flap+=dt*(e.boss?5:9);e.hf=Math.max(0,e.hf-dt);
@@ -625,13 +721,13 @@ function update(dt){
       e.fireT-=dt;
       if(e.fireT<=0){
         if(e.boss){
-          e.cnt++;const m=e.cnt%3,sp=230;
+          e.cnt++;const m=e.cnt%3,sp=230*L.vy;
           if(m===0){const a0=Math.atan2(P.y-e.y,P.x-e.x);for(let i=-3;i<=3;i++){const a=a0+i*.17;spawnEgg(e.x,e.y+40,Math.cos(a)*sp,Math.sin(a)*sp)}}
           else if(m===1){for(let i=-4;i<=4;i++){const a=Math.PI/2+i*.2;spawnEgg(e.x,e.y+40,Math.cos(a)*sp*.9,Math.sin(a)*sp*.9)}}
           else{for(let i=0;i<12;i++){const a=i/12*TAU+g.t;spawnEgg(e.x,e.y+20,Math.cos(a)*190,Math.sin(a)*190)}}
           e.fireT=Math.max(.9,1.6-(1-e.hp/e.max)*.7);
         }else{
-          const vy=Math.min(260,150+g.wave*6);let vx=rnd(-18,18);
+          const vy=Math.min(260,150+g.wave*6)*L.vy;let vx=rnd(-18,18);
           if(Math.random()<.25)vx=(P.x-e.x)/Math.max(1,(P.y-e.y))*vy*.6;
           spawnEgg(e.x,e.y+16,vx,vy);e.fireT=rnd(.6,1.4)*eggBase;
         }
@@ -771,14 +867,14 @@ function pauseGame(){
 function saveQuit(){
   if(state!=='paused'||!G||!(G.score>0))return;
   const name=($('#nameP').value||'').trim().slice(0,12)||'Vịt Con';
-  setLastName(name);addEntry(G.mode,name,G.score,G.wave);toMenu();
+  setLastName(name);addEntry(G.mode,name,G.score,G.wave,G.lv);toMenu();
 }
 function resumeGame(){if(state!=='paused')return;state='playing';setScreen(null);last=performance.now()}
 
-let lastSaved=null;
+let lastSaved=null,lbMode='t30';
 function showLB(mode,hl){
-  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.arg===mode));
-  const list=loadLB()[mode],ol=$('#lbList');ol.innerHTML='';
+  lbMode=mode;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.arg===mode));
+  const list=loadLB()[kit.key(mode)],ol=$('#lbList');ol.innerHTML='';
   if(!list.length){const d=document.createElement('div');d.className='empty';d.textContent='Chưa có ai trên bảng. Bạn có thể là người đầu tiên.';ol.appendChild(d)}
   list.forEach((e,i)=>{
     const li=document.createElement('li');if(hl&&e.id===hl)li.className='me';
@@ -793,10 +889,11 @@ function showLB(mode,hl){
 }
 function showGameOver(){
   const g=G;state='over';lastSaved=null;
-  $('#goTitle').textContent=g.reason==='time'?'Hết giờ':'Hết mạng';
+  $('#goTitle').textContent=(g.reason==='time'?'Hết giờ':'Hết mạng')+' · '+kit.name(g.lv);
   $('#goScore').textContent=g.score.toLocaleString('vi-VN');
   $('#goKills').textContent=g.kills;$('#goLegs').textContent=g.legsTotal;$('#goCombo').textContent=g.maxCombo;
-  const rank=rankFor(g.mode,g.score),form=$('#goForm'),rk=$('#goRank');
+  $('#goStars').innerHTML=kit.starsHTML(g.score,MARKS[g.mode]);
+  const rank=rankFor(g.mode,g.score,g.lv),form=$('#goForm'),rk=$('#goRank');
   if(g.score>0&&rank<=10){
     rk.textContent='Bạn đang ở hạng '+rank+'. Nhập tên để lưu lên bảng.';form.classList.remove('hidden');
     $('#nameIn').value=lastName();$('#btnSave').disabled=false;$('#btnSave').textContent='Lưu điểm';
@@ -809,12 +906,22 @@ function showGameOver(){
 function saveScore(){
   if(!G||lastSaved)return;
   const name=($('#nameIn').value||'').trim().slice(0,12)||'Vịt Con';
-  setLastName(name);const r=addEntry(G.mode,name,G.score,G.wave);lastSaved=r.id;
+  setLastName(name);const r=addEntry(G.mode,name,G.score,G.wave,G.lv);lastSaved=r.id;
   $('#goRank').textContent='Đã lưu. Bạn đứng hạng '+r.rank+'.';
   $('#btnSave').disabled=true;$('#btnSave').textContent='Đã lưu';sfx.win();
 }
 function updateMute(){$('#btnSound').textContent='Âm thanh: '+(muted?'tắt':'bật')}
 
+/* chọn mức ở menu và bảng xếp hạng, nút nhạc riêng */
+function musicBtn(host){
+  const row=document.createElement('div');row.className='kit-row';const b=document.createElement('button');b.type='button';b.className='kit-music';row.appendChild(b);host.appendChild(row);
+  b.addEventListener('click',e=>{e.stopPropagation();musicOn=!musicOn;try{localStorage.setItem('gcxl_bgm',musicOn?'1':'0')}catch(x){}paintMusic();b.blur()});
+}
+function paintMusic(){document.querySelectorAll('.kit-music').forEach(b=>b.textContent='🎵 Nhạc: '+(musicOn?'bật':'tắt'))}
+kit.mount($('#sMenu'),$('#sMenu .dock'),'level');
+kit.mount($('#sLB .card'),$('#sLB .tabs'),'level');
+musicBtn($('#sMenu'));musicBtn($('#sPause .card'));paintMusic();
+addEventListener('keydown',e=>{if(e.code==='KeyM'&&e.target.tagName!=='INPUT')document.querySelector('.kit-music').click()});
 function act(a,arg){
   sfx.click();
   switch(a){
